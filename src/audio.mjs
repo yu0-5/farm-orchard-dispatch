@@ -10,6 +10,12 @@ export class GameAudio {
     try { this.#muted = localStorage.getItem(KEY) === 'off'; } catch { /* storage unavailable */ }
   }
   get enabled() { return !this.#muted; }
+  suspend() {
+    if (this.#context?.state==='running') this.#context.suspend().catch(()=>{});
+  }
+  restore() {
+    if (this.#context && !this.#muted) this.#context.resume().catch(()=>{});
+  }
 
   unlock() {
     if (this.#muted) return;

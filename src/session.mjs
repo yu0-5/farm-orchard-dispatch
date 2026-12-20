@@ -37,8 +37,10 @@ export class GameSession {
   }
 
   #validSave(save, initial) {
-    if (save?.v !== SAVE_VERSION || save.level !== initial.level || !Number.isFinite(save.time) ||
-        !Number.isInteger(save.batches) || !Number.isInteger(save.seq) || save.total !== initial.total ||
+    if (save?.v !== SAVE_VERSION || save.level !== initial.level || !Number.isSafeInteger(save.time) || save.time<0 ||
+        !Number.isSafeInteger(save.lastEntry) || save.lastEntry>save.time ||
+        !Number.isSafeInteger(save.batches) || save.batches<0 || !Number.isSafeInteger(save.seq) || save.seq<0 ||
+        save.total !== initial.total || typeof save.bonusUsed!=='boolean' || typeof save.swapUsed!=='boolean' ||
         !Array.isArray(save.cars) || save.cars.length !== initial.cars.length ||
         !Array.isArray(save.board) || save.board.length !== initial.board.length ||
         !Array.isArray(save.readyAt) || save.readyAt.length !== initial.board.length ||
@@ -48,9 +50,15 @@ export class GameSession {
         save.cardReadyAt.some(time=>!Number.isInteger(time) || time<0 || time>save.time+timing.refill))) return false;
     const identities = new Map(initial.board.flat().map(fruit => [fruit.id, fruit]));
     const fruits = save.board.flat(), ids = new Set(fruits.map(fruit => fruit?.id));
-    if (ids.size !== fruits.length || fruits.some(fruit => !fruit || identities.get(fruit.id)?.color !== fruit.color ||
-        identities.get(fruit.id)?.card !== fruit.card)) return false;
+    if (ids.size !== fruits.length || save.board.some((column,sector)=>column.some(fruit =>
+        !fruit || !identities.has(fruit.id) || !fruit.id.startsWith('fruit-'+sector+'-') ||
+        identities.get(fruit.id).color !== fruit.color || identities.get(fruit.id).card !== fruit.card))) return false;
+    const cargo = new Map();
+    for (const fruit of identities.values()) {
+      if (!ids.has(fruit.id)) cargo.set(fruit.color,(cargo.get(fruit.color)??0)+1);
+    }
     const slots = new Set();
+    const orders = new Set();
     if (save.capacity !== initial.capacity + Number(Boolean(save.bonusUsed))) return false;
     let counted = 0, delivered = 0;
     for (let i = 0; i < save.cars.length; i++) {
@@ -65,12 +73,29 @@ export class GameSession {
         if (!Number.isInteger(car.slot) || car.slot < 0 || car.slot >= save.capacity || slots.has(car.slot)) return false;
         slots.add(car.slot);
       }
-      if (track.has(car.status) && !Number.isInteger(car.seq)) return false;
-      if (['exiting','arriving'].includes(car.status) && !Number.isFinite(car.until)) return false;
-      if (car.status === 'running' && (!Number.isFinite(car.start) || !Number.isInteger(car.sector) ||
+      if (car.status!=='parked') {
+        if (!Number.isSafeInteger(car.seq) || car.seq<1 || car.seq>save.seq || orders.has(car.seq)) return false;
+        orders.add(car.seq);
+      }
+      if (['waiting','queued'].includes(car.status) && car.load===car.capacity) return false;
+      if (car.status==='exiting') {
+        const exit=planExit(this.#level,save.cars,car);
+        if (car.load!==0 || !exit.ok || exit.distance!==car.distance ||
+            !Number.isSafeInteger(car.exitStart) || car.exitStart>save.time || car.until<save.time ||
+            car.until!==car.exitStart+car.distance*timing.parkingCell) return false;
+      }
+      if (car.status==='arriving' && (!Number.isSafeInteger(car.arrivalStart) || car.arrivalStart>save.time ||
+          car.until<save.time || car.until!==car.arrivalStart+timing.arrival)) return false;
+      if (car.status==='running' && (!Number.isSafeInteger(car.start) || car.start>save.time ||
+          car.start+timing.lap<save.time || !Number.isInteger(car.sector) ||
           car.sector < 0 || car.sector > save.board.length)) return false;
+      cargo.set(car.color,(cargo.get(car.color)??0)-car.load);
       counted += car.load;
     }
+    const moving=save.cars.some(car=>track.has(car.status));
+    if ([...cargo.values()].some(value=>value!==0) || (save.result==='won')!==(delivered===save.total) ||
+        (save.result!=='playing' && (moving || save.gate)) || (moving && save.gate) ||
+        save.cars.filter(car=>car.status==='exiting').length>1) return false;
     return delivered === save.delivered && counted + fruits.length === save.total &&
       (!save.gate || (Number.isInteger(save.gate.id) && save.gate.id === save.batches &&
         save.gate.time === save.time &&
@@ -79,6 +104,8 @@ export class GameSession {
   }
 
   snapshot() { return structuredClone(this.#state); }
+  hasGate() { return Boolean(this.#state.gate); }
+  isExiting() { return this.#state.cars.some(car => car.status==='exiting'); }
   isActive() { return this.#state.cars.some(car => track.has(car.status)); }
   isStalled() {
     const s = this.#state;
@@ -228,10 +255,20 @@ export class GameSession {
   }
 
   canUseTool(id,vehicleId) { return Boolean(this.#toolPlan(id,vehicleId)); }
+  uncoverTargets() {
+    const s=this.#state;
+    if (s.result!=='playing' || s.swapUsed || s.gate || this.isActive()) return [];
+    const waitingOnly=this.isStalled();
+    const available=exposedFruit(s);
+    return s.cars.filter(car=>(!waitingOnly || car.status==='waiting') &&
+      toolRules.uncover.plan(s,car,available)).map(car=>car.id);
+  }
   #toolPlan(id,vehicleId) {
     const s=this.#state;
     if (s.gate || this.isActive()) return null;
-    return toolRules[id]?.plan(s,s.cars.find(car=>car.id===vehicleId),exposedFruit(s));
+    const car=s.cars.find(car=>car.id===vehicleId);
+    if (id==='uncover' && car?.status!=='waiting' && this.isStalled()) return null;
+    return toolRules[id]?.plan(s,car,exposedFruit(s));
   }
 
   useTool(id, vehicleId) {

@@ -1,0 +1,23 @@
+get_filename_component(COCOS2DX_ROOT_PATH "${COCOS2DX_ROOT}" ABSOLUTE)
+list(APPEND CMAKE_MODULE_PATH "${COCOS2DX_ROOT_PATH}/cmake/Modules")
+include(CocosBuildSet)
+add_subdirectory("${COCOS2DX_ROOT_PATH}/cocos" "${CMAKE_CURRENT_BINARY_DIR}/engine")
+
+if(NOT WINDOWS AND NOT LINUX)
+  message(FATAL_ERROR "The provided launcher targets Windows and Linux.")
+endif()
+if(WINDOWS)
+  add_executable(orchard_native WIN32 AppDelegate.cpp GameScene.cpp main.cpp)
+else()
+  add_executable(orchard_native AppDelegate.cpp GameScene.cpp main.cpp)
+endif()
+target_link_libraries(orchard_native PRIVATE orchard_rules cocos2d)
+target_compile_features(orchard_native PRIVATE cxx_std_14)
+target_compile_definitions(orchard_native PRIVATE ORCHARD_WAIT_FOR_REFILL=$<BOOL:${ORCHARD_WAIT_FOR_REFILL}>)
+setup_cocos_app_config(orchard_native)
+if(WINDOWS)
+  cocos_copy_target_dll(orchard_native)
+endif()
+add_custom_command(TARGET orchard_native POST_BUILD
+  COMMAND "${CMAKE_COMMAND}" -E copy_directory
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../assets" "$<TARGET_FILE_DIR:orchard_native>/assets")

@@ -3,8 +3,8 @@ import { exposedFruit } from './ring.mjs';
 import { GameSession } from './session.mjs';
 import { GameUI } from './ui.mjs';
 import { GameAudio } from './audio.mjs';
+import { ProgressStore } from './progress.mjs';
 
-const SAVE_KEY = 'orchard-dispatch:v3';
 const GUIDE = '点车沿箭头出库，车辆沿路收集临路的同色果蔬。小、中、大车分别装 4、6、8 颗。\n上层卡收空后移开，下层卡解除全部遮挡后才能收。\n未满车回原位，满载驶离才腾位。全部运出即可通关。\n车队停稳后可用道具。「加位」增加一个候车位，「翻果」将同一张已露出的卡片里的同色果换到临路。两种道具各限一次。';
 const rejection = {
   blocked:'前方被挡住了。先移走挡路的车。',
@@ -13,18 +13,6 @@ const rejection = {
   stalled:'当前候车区没有车能收果。',
   busy:'这辆车现在不能发车。'
 };
-const persisted = {
-  read() {
-    try {
-      const profile=JSON.parse(localStorage.getItem(SAVE_KEY));
-      return profile?.saves && typeof profile.saves==='object' && !Array.isArray(profile.saves) ? profile : null;
-    } catch { return null; }
-  },
-  write(data) {
-    try { localStorage.setItem(SAVE_KEY,JSON.stringify(data)); } catch { /* private mode */ }
-  }
-};
-
 class GameController {
   #level = levels[0];
   #session;
@@ -34,38 +22,71 @@ class GameController {
   #paused = false;
   #targeting = false;
   #queue = [];
-  #profile = persisted.read() ?? { level:levels[0].id, saves:{} };
+  #store = new ProgressStore();
+  #background = document.hidden;
+  #frameId = null;
+  #restartOrigin;
+  #saved = true;
   #timer;
   #lastFrame = 0;
   #fraction = 0;
   #lastSave = 0;
   constructor() {
     this.#ui = new GameUI({
-      dispatch: id => this.dispatch(id), change: id => this.openLevel(id), restart: () => this.start(this.#level.id),
+      dispatch: id => this.dispatch(id), change: id => this.openLevel(id), restart: () => this.restart(),
+      invalidate: () => this.wake(),
+      retry: () => {
+        const epoch=this.#epoch;
+        if (this.save() && epoch===this.#epoch) this.#ui.feedback('进度已保存。');
+      },
+      inspect: id => this.#session.inspectDispatch(id),
       pause: () => this.pause(), help: () => this.help(), tool: () => this.tool(),
       uncover: () => this.toggleTarget(),
       sound: () => { this.#audio.toggle(); this.#ui.setSound(this.#audio.enabled); },
-      dismiss: key => { if (key==='paused' || key==='help') this.resume(); }
+      dismiss: key => {
+        if (key==='restart') this.cancelRestart();
+        else if (key==='paused' || key==='help') this.resume();
+      }
     });
     this.#ui.setSound(this.#audio.enabled);
-    this.start(this.#profile.level,this.#profile.saves?.[this.#profile.level]);
-    document.addEventListener('visibilitychange', () => {
-      this.#lastFrame = 0;
-      if (document.hidden) this.save();
-      else this.syncGate();
-    });
-    window.addEventListener('pagehide', () => this.save());
-    requestAnimationFrame(this.frame);
+    const id = this.#store.profile.level ?? levels[0].id;
+    this.start(id,this.#store.profile.saves[id]);
+    document.addEventListener('visibilitychange', () => this.setBackground(document.hidden));
+    window.addEventListener('pagehide', () => this.setBackground(true));
+    window.addEventListener('pageshow', () => this.setBackground(document.hidden));
   }
-  openLevel(id) {
+  wake() {
+    if (!this.#background && this.#frameId===null) this.#frameId=requestAnimationFrame(this.frame);
+  }
+  setBackground(hidden) {
+    if (hidden===this.#background) return;
+    this.#background=hidden;
+    this.#lastFrame=0;
+    if (hidden) {
+      if (this.#frameId!==null) cancelAnimationFrame(this.#frameId);
+      this.#frameId=null;
+      this.#ui.cancelTouch();
+      this.#audio.suspend();
+      this.syncGate();
+      this.save();
+    } else {
+      if (!this.#saved) this.save();
+      this.#audio.restore();
+      this.wake();
+    }
+  }
+  openLevel(id, replayFinished=false) {
     this.save();
-    this.start(id,this.#profile.saves?.[id]);
+    if (this.#store.conflict) return;
+    const saved=this.#store.profile.saves[id];
+    this.start(id,replayFinished && ['won','lost'].includes(saved?.state?.result) ? null : saved);
   }
   start(id,saved) {
     clearTimeout(this.#timer);
     this.#level = levels.find(level => level.id===id) ?? levels[0];
     this.#queue = [];
     this.#paused = false;
+    this.#restartOrigin = null;
     this.#targeting = false;
     this.#ui.targetMode(false);
     this.#lastFrame = 0;
@@ -74,26 +95,73 @@ class GameController {
     this.#ui.closeModal();
     this.#ui.track.settle();
     this.#ui.setLevel(this.#level);
+    let notice = this.#store.recovered
+      ? (saved ? '已从备份恢复进度。' : '存档损坏，已重新开始。') : '';
+    this.#store.recovered = false;
     try {
+      if (saved && !saved.state) throw new Error('缺少关卡快照');
       this.#session = new GameSession(this.#level,saved?.state,this.#epoch);
-      if (Array.isArray(saved?.queue)) {
-        this.#queue = saved.queue.filter(id => this.#level.trucks.some(car => car.id===id)).slice(0,1);
-      }
     } catch {
-      this.#session = new GameSession(this.#level,null,this.#epoch);
+      saved = this.#store.backup(this.#level.id);
+      try {
+        if (!saved?.state) throw new Error('无备份');
+        this.#session = new GameSession(this.#level,saved.state,this.#epoch);
+        notice = '当前关存档异常，已恢复最近的备份。';
+      } catch {
+        saved = null;
+        this.#session = new GameSession(this.#level,null,this.#epoch);
+        notice = '当前关存档损坏，已重新开始。';
+      }
     }
-    this.#ui.feedback(this.#level.tutorial && !this.#session.snapshot().seq
+    const current=this.#session.snapshot();
+    const pending=Array.isArray(saved?.queue) ? saved.queue[0] : null;
+    if (current.result==='playing' && current.cars.some(car=>car.id===pending && ['parked','waiting'].includes(car.status))) {
+      this.#queue=[pending];
+    }
+    this.#ui.feedback(notice || (this.#level.tutorial && !current.seq
       ? '先点红车，收走路边的草莓。'
-      : '点货车，沿路收同色果蔬。');
+      : '点货车，沿路收同色果蔬。'));
     this.syncGate();
     this.save();
   }
-  save() {
-    this.#profile.saves ??= {};
-    this.#profile.level = this.#level.id;
-    this.#profile.saves[this.#level.id] = { state:this.#session.snapshot(),queue:this.#queue };
-    persisted.write(this.#profile);
+  save(state = this.#session.snapshot()) {
+    this.#saved=this.#store.save(this.#level.id,state,this.#queue,{passive:this.#background});
+    this.#ui.saved(this.#saved);
     this.#lastSave = performance.now();
+    if (this.#saved && this.#store.restoreId) {
+      const id=this.#store.restoreId;
+      this.start(id,this.#store.profile.saves[id]);
+      this.#ui.feedback('已恢复保存的关卡进度。');
+    }
+    this.wake();
+    return this.#saved;
+  }
+  showConflict() {
+    this.#paused=true;
+    this.#lastFrame=0;
+    this.#ui.cancelTouch();
+    const {id,local,remote}=this.#store.conflict;
+    const describe=entry=>entry.state.delivered+' / '+entry.state.total+' 颗，发车 '+entry.state.seq+' 次';
+    const choose=choice=>{
+      const before=this.#store.conflict;
+      if (!this.#store.resolve(choice)) {
+        this.#ui.closeModal();
+        if (this.#store.conflict!==before) {
+          this.showConflict();
+          return;
+        }
+        this.#ui.modal('conflict-error','暂时无法保存','请检查存储权限，再重新选择进度。',[
+          ['重新选择',()=>this.showConflict()]
+        ],'orange');
+        return;
+      }
+      this.start(id,this.#store.profile.saves[id]);
+    };
+    const name=levels.find(level=>level.id===id)?.name ?? '当前关卡';
+    this.#ui.modal('conflict',name+'有两份进度',
+      '原存档已运出 '+describe(remote)+'\n本页已运出 '+describe(local)+'\n请选择要继续的进度。\n另一份会保留为备份。',[
+        ['继续原存档',()=>choose('remote')],['继续本页',()=>choose('local')]
+      ],'orange');
   }
   syncGate() {
     const gate = this.#session.snapshot().gate;
@@ -102,12 +170,16 @@ class GameController {
   confirm(batch) {
     if (!this.#session.acknowledge(batch)) return;
     clearTimeout(this.#timer);
+    // A lost animation frame must not keep the scheduler marked busy.
+    if (this.#frameId!==null) cancelAnimationFrame(this.#frameId);
+    this.#frameId=null;
+    this.#lastFrame=0;
     this.#ui.track.settleSwap();
     this.save();
   }
   dispatch(id) {
     const state = this.#session.snapshot();
-    if (this.#paused || state.result!=='playing') return;
+    if (this.#background || this.#paused || state.result!=='playing') return;
     this.#audio.unlock();
     if (this.#targeting) {
       const car=state.cars.find(item=>item.id===id);
@@ -149,6 +221,7 @@ class GameController {
     }
   }
   tool() {
+    if (this.#background || this.#paused) return;
     if (!this.#session.useTool('reserve')) {
       this.#ui.feedback('车队停稳后可使用额外车位。');
       return;
@@ -159,6 +232,12 @@ class GameController {
     this.save();
   }
   toggleTarget() {
+    if (this.#background || this.#paused) return;
+    if (!this.#targeting && !this.#session.uncoverTargets().length) {
+      this.#ui.feedback('当前没有可翻出的果蔬。');
+      return;
+    }
+    this.wake();
     this.#targeting=!this.#targeting;
     this.#ui.targetMode(this.#targeting);
     if (this.#targeting) {
@@ -173,15 +252,39 @@ class GameController {
       this.#ui.track.collect(batch,landed=>this.#audio.pickup(landed.cargoIndex+1,landed.capacity));
       return;
     }
-    this.#ui.track.animateSwap(batch,clock,confirmed=>this.confirm(confirmed));
     this.#timer=setTimeout(()=>this.confirm(batch),850);
+    try {
+      this.#ui.track.animateSwap(batch,clock,confirmed=>this.confirm(confirmed));
+    } catch {
+      this.confirm(batch);
+    }
+  }
+  restart(origin='game') {
+    const state=this.#session.snapshot();
+    if (!state.seq && !state.bonusUsed && !state.swapUsed && !this.#queue.length) {
+      this.start(this.#level.id);
+      return;
+    }
+    this.#restartOrigin=origin;
+    this.#paused=true;
+    this.#lastFrame=0;
+    this.syncGate();
+    this.save();
+    this.#ui.modal('restart','重新开始本关？',
+      '已运出 '+state.delivered+' / '+state.total+' 颗。重开会清空本关进度，其他关卡不受影响。',[
+        ['取消',()=>this.cancelRestart()],['确认重开',()=>this.start(this.#level.id)]
+      ],'orange');
+  }
+  cancelRestart() {
+    if (this.#restartOrigin==='pause') this.pause();
+    else this.resume();
   }
   pause() {
     this.#paused=true;
     this.syncGate();
     this.save();
-    this.#ui.modal('paused','已暂停','当前局面会自动保存。',[
-      ['继续游戏',()=>this.resume()],['玩法说明',()=>this.help()],['重新开始',()=>this.start(this.#level.id)]
+    this.#ui.modal('paused','已暂停',this.#saved ? '当前进度已保存。' : '保存失败，进度暂存在本页。请勿刷新或关闭。',[
+      ['继续游戏',()=>this.resume()],['玩法说明',()=>this.help()],['重新开始',()=>this.restart('pause')]
     ]);
   }
   help() {
@@ -190,21 +293,21 @@ class GameController {
     this.save();
     this.#ui.modal('help','怎样运走果蔬', GUIDE,[['继续游戏',()=>this.resume()]]);
   }
-  resume() { this.#paused=false; this.#lastFrame=0; this.#ui.closeModal(); }
+  resume() { this.#paused=false; this.#lastFrame=0; this.#ui.closeModal(); this.wake(); }
 
   showStatus(state) {
     if (state.result==='won') {
       const next=levels[levels.indexOf(this.#level)+1];
       const buttons=next
-        ? [['下一关',()=>this.start(next.id)],['再玩一次',()=>this.start(this.#level.id)]]
-        : [['再玩一次',()=>this.start(this.#level.id)],['回第一关',()=>this.start(levels[0].id)]];
+        ? [['下一关',()=>this.openLevel(next.id,true)],['再玩一次',()=>this.start(this.#level.id)]]
+        : [['再玩一次',()=>this.start(this.#level.id)],['回第一关',()=>this.openLevel(levels[0].id,true)]];
       this.#ui.modal('won','全部运出','已运出 '+state.total+' 颗果蔬，共发车 '+state.seq+' 次。',buttons);
     } else if (state.result==='lost') {
       this.#ui.modal('lost','运输未完成',this.stallReason(state),[['再试一次',()=>this.start(this.#level.id)]],'orange');
     } else if (!this.#queue.length && this.#session.isStalled() && !this.#targeting) {
       const actions=[];
       if (this.#session.canUseTool('reserve')) actions.push(['使用额外车位',()=>this.tool()]);
-      if (state.cars.some(car=>car.status==='waiting'&&this.#session.canUseTool('uncover',car.id))) {
+      if (this.#session.uncoverTargets().length) {
         actions.push(['翻出同色果',()=>this.toggleTarget()]);
       }
       if (!actions.length) {
@@ -213,7 +316,7 @@ class GameController {
         return;
       }
       actions.push(['结束本局',()=>{ this.#session.giveUp(); this.save(); }]);
-      actions.push(['重新来过',()=>this.start(this.#level.id)]);
+      actions.push(['重新来过',()=>this.restart()]);
       this.#ui.modal('stalled','候车区卡住了',this.stallReason(state),actions,'yellow');
     }
   }
@@ -228,36 +331,45 @@ class GameController {
       : '停车场的出库路线已受阻，候车车辆也没有临路的同色果可收。';
   }
   frame = clock => {
-    const elapsed = this.#lastFrame ? Math.min(50,clock-this.#lastFrame) : 0;
-    this.#lastFrame = clock;
-    if (!this.#paused && !document.hidden) {
-      const current = this.#session.snapshot();
-      if (!current.gate) {
-        if (this.#queue.length && !current.cars.some(car=>car.status==='exiting')) {
-          const id = this.#queue.shift();
-          this.dispatch(id);
-          this.save();
-        }
-        this.#fraction += elapsed;
-        const whole = Math.floor(this.#fraction);
-        this.#fraction -= whole;
-        const events=this.#session.advance(whole);
-        for (const event of events) {
-          if (event.type==='batch') {
-            this.playBatch(event.batch,clock);
-            if (this.#level.tutorial && event.batch.unlocked?.length) {
-              this.#ui.feedback('底下的金果露出来了，可以发黄车。');
-            }
-          }
-        }
-        if (events.length) this.save();
+    this.#frameId=null;
+    if (this.#background || document.hidden) return;
+    if (this.#store.conflict) {
+      // A reload can restore the conflict before the board has ever been drawn.
+      this.#ui.render(this.#session.snapshot(),this.#level,clock,this.#queue[0],this.#session.uncoverTargets());
+      this.showConflict();
+      return;
+    }
+    const epoch=this.#epoch;
+    const elapsed = this.#lastFrame ? Math.min(50,Math.max(0,clock-this.#lastFrame)) : 0;
+    let checkpoint=false;
+    if (!this.#paused && !this.#session.hasGate()) {
+      if (this.#queue.length && !this.#session.isExiting()) {
+        this.dispatch(this.#queue.shift());
+        checkpoint=true;
       }
-      if (this.#session.isActive() && clock-this.#lastSave>1500) this.save();
+      this.#fraction += elapsed;
+      const whole = Math.floor(this.#fraction);
+      this.#fraction -= whole;
+      for (const event of this.#session.advance(whole)) {
+        if (event.type==='batch') {
+          this.playBatch(event.batch,clock);
+          if (this.#level.tutorial && event.batch.unlocked?.length) {
+            this.#ui.feedback('底下的金果露出来了，可以发黄车。');
+          }
+        } else {
+          checkpoint=true;
+        }
+      }
     }
     const state = this.#session.snapshot();
-    this.#ui.render(state,this.#level,clock,this.#queue[0]);
-    if (!this.#paused && !document.hidden) this.showStatus(state);
-    requestAnimationFrame(this.frame);
+    const active=this.#session.isActive();
+    if (checkpoint || (active && clock-this.#lastSave>500)) this.save(state);
+    if (epoch!==this.#epoch || this.#store.conflict) return;
+    this.#ui.render(state,this.#level,clock,this.#queue[0],this.#session.uncoverTargets());
+    if (!this.#paused && !active && !state.gate) this.showStatus(state);
+    const running=!this.#paused && (active || state.gate || this.#queue.length);
+    this.#lastFrame=running ? clock : 0;
+    if (running) this.wake();
   };
 }
 

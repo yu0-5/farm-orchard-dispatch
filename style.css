@@ -61,6 +61,9 @@ h2{margin:0;font-size:17px;letter-spacing:.035em}
 .car.is-buffered .car-size{background:#745a2d}
 .car img{position:absolute;object-fit:contain;filter:drop-shadow(0 3px 2px #392a275c);pointer-events:none}
 .car.is-moving{z-index:2;pointer-events:none}
+.car.touch-preview{outline:3px solid #fff5a6;outline-offset:-3px;background:#fff4b391;z-index:5}
+#retry-save{font-size:12px;font-weight:750;color:#912d16;border:0;background:#ffe1b8;border-radius:6px;padding:2px 8px}
+#dialog-actions button{min-height:44px;min-width:84px}
 .car-size{position:absolute;right:3px;bottom:3px;z-index:4;display:grid;place-items:center;min-width:17px;height:17px;padding:0 2px;color:white;background:#243930;border:1px solid #f4ebcb;border-radius:5px;font:12px Poetsen,sans-serif;pointer-events:none}
 #feedback{min-height:1.5em;margin:8px 0 0;font-size:12px;color:#354b35;font-weight:700}
 dialog{color:var(--ink);background:#fff3d6;border:1px solid #a29663;border-bottom:4px solid #a29663;border-radius:20px;padding:20px 26px 24px;max-width:min(470px,100% - 30px);text-align:center;box-shadow:0 15px 60px #18281262}
@@ -167,7 +170,9 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
 .plus { width:auto;height:auto;background:none;color:inherit;line-height:1 }
 #uncover {background:#f5dfa5;border-color:#af8c48}
 #uncover[aria-pressed="true"] {background:#ebc66e;outline:2px solid var(--dark)}
-.targeting .car:enabled::before,.targeting .slot.active {border:2px solid #4e7d38}
+.targeting .car.eligible::before,.targeting .slot.eligible {border:2px solid #4e7d38}
+.car.preview-blocker,.slot.touch-preview {outline:3px solid #cc561b;outline-offset:-3px;z-index:5}
+.slot.active .slot-state {background:#396339;color:white;border-radius:4px;padding:1px 4px;font-weight:700}
 #sound[aria-pressed="false"] {color:#596455;text-decoration:line-through}
 @media (max-width:800px) {
   .game {width:calc(100% - 18px);--scene-height:clamp(155px,28dvh,300px)}
@@ -204,45 +209,45 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
   .brand span {display:none}
   .tool-buttons {gap:3px}
 }
-@media (max-width:640px) and (orientation:portrait) {
-  :root{background:#e0ebc0}
-  body{
+:root.portrait-layout{background:#e0ebc0}
+.portrait-layout body{
     min-width:0;
     background:linear-gradient(170deg,#dfebc4 12%,#f4ebcc 82%);
     overscroll-behavior-y:contain;
   }
-  .game{
+.portrait-layout .game{
     display:grid;
     grid-template-rows:auto minmax(0,1fr);
     gap:7px;
-    width:min(100%,510px);
+    width:min(100%,470px);
     height:max(510px,100dvh);
     padding:max(6px,env(safe-area-inset-top)) 8px max(6px,env(safe-area-inset-bottom));
   }
-  .top{
+.portrait-layout .top{
     display:flex;
     gap:4px;
     margin:0;
   }
-  .brand{gap:4px;flex:none}
-  .brand img{width:21px;height:21px}
-  .brand h1{font-size:17px;letter-spacing:0}
-  .brand span,#help{display:none}
-  .controls{gap:4px}
-  .utility{width:36px;font-size:20px}
-  .utility,.level select{min-height:40px;border-radius:9px;border-bottom-width:2px}
-  .level select{width:clamp(88px,24vw,112px);max-width:none;padding:0 3px;font-size:12px}
-  .top .progress{
+.portrait-layout .brand{gap:4px;flex:none}
+.portrait-layout .brand img{width:21px;height:21px}
+.portrait-layout .brand h1{font-size:17px;letter-spacing:0}
+.portrait-layout .brand span,.portrait-layout #help{display:none}
+.portrait-layout .controls{gap:4px;margin-left:auto}
+.portrait-layout .utility{width:36px;font-size:20px}
+.portrait-layout .utility,.portrait-layout .level select{min-height:40px;border-radius:9px;border-bottom-width:2px}
+.portrait-layout .level select{width:clamp(88px,24vw,112px);max-width:none;padding:0 3px;font-size:12px}
+.portrait-layout .top .progress{
     position:absolute;width:1px;height:1px;overflow:hidden;
     clip-path:inset(50%);white-space:nowrap;
   }
-  .board-layout{
+.portrait-layout .board-layout{
+    grid-template-columns:minmax(0,1fr);
     grid-template-areas:"scene" "waiting" "parking" "tools";
     grid-template-rows:minmax(150px,1fr) auto auto auto;
     gap:6px;
     align-content:stretch;
   }
-  .scene{
+.portrait-layout .scene{
     height:100%;
     min-height:0;
     border-radius:19px;
@@ -250,16 +255,16 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
     background:radial-gradient(ellipse at 48% 46%,#dce9ab30,transparent 70%),
       url("./assets/meadow.webp") center / cover #c9df9f;
   }
-  .scene-stage{
+.portrait-layout .scene-stage{
     --canvas-width:min(100cqw,calc(100cqh * 500 / 530));
     --canvas-height:calc(var(--canvas-width) * 530 / 500);
   }
-  .scene-stage canvas{
+.portrait-layout .scene-stage canvas{
     width:var(--canvas-width);
     height:auto;
     aspect-ratio:500 / 530;
   }
-  .orchard-progress{
+.portrait-layout .orchard-progress{
     position:absolute;z-index:1;
     left:50%;top:calc(50% + var(--canvas-height) * .11);
     transform:translate(-50%,-50%);
@@ -274,9 +279,9 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
     box-shadow:0 2px 5px #2a482a38;
     pointer-events:none;
   }
-  .orchard-progress span{font-size:clamp(8px,4.5cqh,10px);font-weight:750}
-  .orchard-progress strong{font:clamp(15px,8.1cqh,22px)/1.05 Poetsen,sans-serif;white-space:nowrap}
-  .track-label{
+.portrait-layout .orchard-progress span{font-size:clamp(8px,4.5cqh,10px);font-weight:750}
+.portrait-layout .orchard-progress strong{font:clamp(15px,8.1cqh,22px)/1.05 Poetsen,sans-serif;white-space:nowrap}
+.portrait-layout .track-label{
     position:absolute;z-index:1;
     left:calc(50% + var(--canvas-width) * .164);
     top:calc(50% + var(--canvas-height) * .45);
@@ -284,37 +289,45 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
     margin:0;padding:1px 5px;
     font-size:9px;
   }
-  .track-out{left:calc(50% - var(--canvas-width) * .164)}
-  .side{display:contents}
-  .waiting{
+.portrait-layout .track-out{left:calc(50% - var(--canvas-width) * .164)}
+.portrait-layout .side{display:contents}
+.portrait-layout .waiting{
     grid-area:waiting;
     gap:4px;padding:4px 7px 5px;
     background:#e8ecd0;
     border:1px solid #a6ad7e;
     border-radius:13px;
   }
-  .waiting .caption{padding:0 1px}
-  .count{padding:0 6px;font-size:15px}
-  .slots{gap:4px}
-  .slot{
+.portrait-layout .waiting{grid-template-columns:1fr}
+.portrait-layout .waiting .caption{flex-direction:row;align-items:center;padding:0 1px}
+.portrait-layout .waiting p,.portrait-layout .tool h2{display:none}
+.portrait-layout .tool{grid-template-columns:1fr}
+.portrait-layout .slot-placeholder{font-size:10px}
+.portrait-layout h2{font-size:14px}
+.portrait-layout .count{padding:0 6px;font-size:15px}
+.portrait-layout .slots{gap:4px}
+.portrait-layout .slot{
     min-height:42px;
     padding:2px 1px;
     flex-direction:column;
     gap:0;
   }
-  .slot img{width:27px;height:19px}
-  .slot-detail b{font-size:10px}
-  .parking{
+.portrait-layout .slot img{width:23px;height:16px}
+.portrait-layout .slot-detail{justify-items:center;font-size:10px;line-height:1.15;gap:1px}
+.portrait-layout .slot-detail b{font-size:10px}
+.portrait-layout .slot-detail .slot-state{display:block}
+.portrait-layout .slot{min-height:48px;justify-content:center}
+.portrait-layout .parking{
     height:auto;
     padding:5px 7px;
     border-radius:13px;
     background:linear-gradient(#fff3d2,#f0dfae);
     box-shadow:none;
   }
-  .parking .caption{margin:0 0 4px}
-  #lot{
+.portrait-layout .parking .caption{margin:0 0 4px}
+.portrait-layout #lot{
     width:100%;
-    height:calc(var(--rows) * clamp(28px,5.35dvh,43px));
+    height:calc(var(--rows) * clamp(36px,5.35dvh,44px) + 2px);
     aspect-ratio:auto;
     border-radius:8px;
     border-color:#c1a46d;
@@ -322,30 +335,35 @@ dialog p{margin:9px auto 16px;font-size:14px;line-height:1.72;white-space:pre-li
     background-image:linear-gradient(to right,#fff1c64d 1px,transparent 1px),
       linear-gradient(to bottom,#fff1c64d 1px,transparent 1px);
   }
-  .car::before{inset:1px;border-color:#4b503436}
-  .car:active{background:#fff3b374}
-  .car-size{min-width:15px;height:14px;font-size:10px}
-  #feedback{min-height:2.55em;margin:4px 0 0;line-height:1.28;font-size:11px}
-  .tool{grid-area:tools;padding:0 6px}
-  .tool-buttons{gap:7px}
-  .tool button{
+.portrait-layout .car::before{inset:1px;border-color:#4b503436}
+.portrait-layout .car:active{background:#fff3b374}
+.portrait-layout .car-size{min-width:15px;height:14px;font-size:10px}
+.portrait-layout #feedback{min-height:2.55em;margin:4px 0 0;line-height:1.28;font-size:11px}
+.portrait-layout .tool{grid-area:tools;padding:0 6px}
+.portrait-layout .tool-buttons{gap:7px}
+.portrait-layout .tool button{
     display:flex;gap:6px;
     min-height:43px;
     padding:3px 8px;
     font-size:13px;
   }
+@media (max-height:650px) {
+  .portrait-layout .waiting{grid-template-columns:44px 1fr}
+  .portrait-layout .waiting .caption{flex-direction:column;align-items:flex-start;gap:3px}
+  .portrait-layout .waiting h2{font-size:12px}
+  .portrait-layout #lot{height:calc(var(--rows) * clamp(31px,6.18dvh,38px) + 2px)}
+  .portrait-layout .slot{min-height:44px}
+  .portrait-layout .slot img{height:13px}
+  .portrait-layout .slots{gap:2px}
+  .portrait-layout .board-layout{gap:4px}
+  .portrait-layout .parking{padding-block:3px}
+  .portrait-layout .parking .caption{margin-bottom:2px}
+  .portrait-layout #feedback{min-height:1.3em}
 }
-@media (max-width:640px) and (max-height:650px) and (orientation:portrait) {
-  .waiting{grid-template-columns:44px 1fr}
-  .waiting .caption{flex-direction:column;align-items:flex-start;gap:3px}
-  .waiting h2{font-size:12px}
-  #lot{height:calc(var(--rows) * clamp(27px,4.7dvh,32px))}
-  #feedback{min-height:1.3em}
-}
-@media (max-width:355px) and (orientation:portrait) {
-  .utility{width:33px}
-  .brand h1{font-size:15px}
-  .level select{width:96px;font-size:11px}
+@media (max-width:355px) {
+  .portrait-layout .utility{width:33px}
+  .portrait-layout .brand h1{font-size:15px}
+  .portrait-layout .level select{width:96px;font-size:11px}
 }
 @media (prefers-reduced-motion:reduce){
   *,*::after,*::before{scroll-behavior:auto!important}

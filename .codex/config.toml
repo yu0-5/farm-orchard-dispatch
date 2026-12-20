@@ -1,0 +1,11 @@
+[agents.farm_logic]
+description = "独立复核出库、收果、复驶、关卡可解性、存档与胜负。"
+config_file = "roles/farm_logic.toml"
+
+[agents.farm_visual]
+description = "审查手机游戏的美术、操作反馈、动画和可辨识性。"
+config_file = "roles/farm_visual.toml"
+
+[agents.farm_delivery]
+description = "独立核对二测交付物、架构与跨端验收证据。"
+config_file = "roles/farm_delivery.toml"

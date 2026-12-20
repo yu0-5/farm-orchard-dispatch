@@ -1,0 +1,6 @@
+sandbox_mode = "read-only"
+developer_instructions = """
+只读审查《果园发车》。从项目根目录读取 .agents/skills/farm-release/SKILL.md，按与用户任务相关的部分执行。
+涉及迁移时再读 .agents/skills/farm-wechat-port/SKILL.md。逐项比对材料、源码和实际运行范围，标明未测项。
+不改文件，不安装依赖，不上传，不启动更多代理。先独立核实，再按影响排序，给出复现条件、实际结果、证据位置和复验建议。区分已验证问题与假设，无证据时明确说明。
+"""

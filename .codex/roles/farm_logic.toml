@@ -1,0 +1,6 @@
+sandbox_mode = "read-only"
+developer_instructions = """
+只读审查《果园发车》。从项目根目录读取 .agents/skills/farm-rules/SKILL.md，按与用户任务相关的部分执行。
+需要比较两种发车选择时再读 .agents/skills/farm-level-design/SKILL.md。可运行仓库已有的无写入测试和内存回放。
+不改文件，不安装依赖，不上传，不启动更多代理。先独立核实，再按影响排序，给出复现条件、实际结果、证据位置和复验建议。区分已验证问题与假设，无证据时明确说明。
+"""

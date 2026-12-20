@@ -19,11 +19,14 @@ const relative = /\.\/assets\/([\w.-]+)/g;
 const inline = text=>text.replace(relative,(url,name)=>assets[name]??url);
 const css = inline(await readText('./style.css'));
 const runtimeAssets = Object.fromEntries(Object.entries(assets).filter(([name])=>/^(fruit-|truck-)/.test(name)));
+const portrait = process.argv.includes('--portrait');
 const html=inline(await readText('./index.html'))
+  .replace('<html lang="zh-CN">', portrait ? '<html lang="zh-CN" data-layout="portrait">' : '<html lang="zh-CN">')
   .replace('<link rel="stylesheet" href="./style.css">','<style>'+css+'</style>')
   .replace('<script type="module" src="./src/main.mjs"></script>',
     '<script>globalThis.orchardAssets='+JSON.stringify(runtimeAssets)+'</script>\n'+
     '<script type="importmap">'+JSON.stringify({imports})+'</script>\n'+
     '<script type="module">import "orchard/main.mjs";</script>');
-await writeFile(new URL('./试玩.html',import.meta.url),html);
-console.log('生成试玩.html');
+const output = portrait ? '试玩竖屏.html' : '试玩.html';
+await writeFile(new URL(output,import.meta.url),html);
+console.log('生成' + output);

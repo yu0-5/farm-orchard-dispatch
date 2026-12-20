@@ -89,11 +89,10 @@ export class TrackView {
   #effect;
   #collections = new Map();
   #lastFrame = '';
-  #portrait = matchMedia('(max-width: 640px) and (orientation: portrait)');
   #isPortrait;
   #reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-  constructor(canvas) {
+  constructor(canvas, invalidate) {
     this.#canvas = canvas;
     this.#ctx = canvas.getContext('2d');
     this.#board = document.createElement('canvas');
@@ -113,8 +112,12 @@ export class TrackView {
         ctx.filter='saturate(.86) brightness(.76)';
         ctx.drawImage(fruit,0,0);
         this.#shadedFruit[color]=shaded;
+        invalidate();
       },{once:true});
-      for (const capacity of [4,6,8]) this.#truck[color+capacity] = load(truckURL(color,capacity));
+      for (const capacity of [4,6,8]) {
+        const image=this.#truck[color+capacity]=load(truckURL(color,capacity));
+        image.addEventListener('load',()=>{ this.#lastFrame=''; invalidate(); },{once:true});
+      }
     }
   }
   animateSwap(batch, started, finished) {
@@ -127,7 +130,7 @@ export class TrackView {
   settle() { this.settleSwap(); this.#collections.clear(); }
 
   render(state, clock, color) {
-    const portrait=this.#portrait.matches;
+    const portrait=document.documentElement.classList.contains('portrait-layout');
     if (portrait!==this.#isPortrait) {
       this.#isPortrait=portrait;
       const {width,height}=portrait ? portraitView : boardSize;
